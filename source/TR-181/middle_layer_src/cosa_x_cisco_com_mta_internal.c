@@ -622,6 +622,9 @@ void * Mta_Sysevent_thread_Dhcp_Option( void * hThisObject)
  sysevent_get(sysevent_fd, sysevent_token, "current_wan_state", current_wan_state, sizeof(current_wan_state));
  sysevent_get(sysevent_fd, sysevent_token, "dhcp_mta_option", dhcp_option, sizeof(dhcp_option));
 
+ char value[16] = {'\0'};
+ bool tr104ApplySuccess = false;
+
  char ethWanSyscfg[64]={'\0'};
  bool mtaInEthernetMode = false;
  if( (0 == syscfg_get( NULL, "eth_wan_enabled", ethWanSyscfg, sizeof(ethWanSyscfg))) && ((ethWanSyscfg[0] != '\0') && (strncmp(ethWanSyscfg, "true", strlen("true")) == 0)))
@@ -678,17 +681,43 @@ void * Mta_Sysevent_thread_Dhcp_Option( void * hThisObject)
             if((rc == EOK) && (ind == 0))
             {
                 bool isEthEnabled = false;
+                bool tr104Enable = false;
                 if( (0 == syscfg_get( NULL, "eth_wan_enabled", ethWanSyscfg, sizeof(ethWanSyscfg))) && ((ethWanSyscfg[0] != '\0') && (strncmp(ethWanSyscfg, "true", strlen("true")) == 0)))
                 {
                     isEthEnabled = true;
                 }
+              
+                if((syscfg_get(NULL,"TR104enable", value, sizeof(value)) == 0) && (strcmp(value, "true") == 0))
+                {  
+    		    tr104Enable = true;
+ 		}
+              
+  		CcspTraceWarning((" %s:: tr104Enable: %s \n",__FUNCTION__, value ));
+   		memset_s(value,sizeof(value),0,sizeof(value));
+        
+                if(sysevent_get(sysevent_fd, sysevent_token, "tr104_applied", value, sizeof(value)) == 0)
+                {
+   		    tr104ApplySuccess = (strcmp(value, "true") == 0);
+   		    CcspTraceWarning((" %s:: tr104_applied: %s tr104ApplySuccess=%d \n",__FUNCTION__, value ,tr104ApplySuccess ));
+ 		} 
+                else
+                {
+   		    CcspTraceError(("%s:%d tr104 not applied :value =%s \n",__FUNCTION__,__LINE__,value));
+   		    tr104ApplySuccess = false;
+                }
+                
+                CcspTraceWarning((" %s:: mtaInEthernetMode: %s tr104Enable: %s tr104ApplySuccess: %s \n",__FUNCTION__, mtaInEthernetMode ?"true":"false" ,tr104Enable ?"true":"false" ,tr104ApplySuccess ?"true":"false" ));
 
                 if(mtaInEthernetMode != isEthEnabled)
                 {
                     CcspTraceError(("%s:%d MTA is in incorrect WAN state. MTA started in %s, but selected WAN mode %s . MTA agent will be restarted.\n",__FUNCTION__,__LINE__, mtaInEthernetMode?"Ethernet":"DOCSIS", isEthEnabled?"Ethernet":"DOCSIS"));
                     exit(0);
                 }
-                else if(mtaInEthernetMode)
+                else if( (mtaInEthernetMode) && (tr104Enable) && (tr104ApplySuccess))
+                {
+                    CcspTraceWarning(("%s TR104 is Enabled in EthWan Mode, skipping Default config apply. \n",__FUNCTION__));
+                }
+                else if( ((mtaInEthernetMode) && (!tr104Enable)) ||  ((mtaInEthernetMode) && (tr104Enable) && (!tr104ApplySuccess)) )
                 {
                     WaitForDhcpOption();
                     CosaMTAInitializeEthWanProvDhcpOption(pMyObject);
@@ -1256,13 +1285,13 @@ void * Mta_Sysevent_thread(void *  hThisObject)
         do
         {
 
-          	namelen = sizeof(name);
-          	vallen  = sizeof(val);
-			rc = memset_s(name, sizeof(name), 0, sizeof(name));
-                        ERR_CHK(rc);
-			rc = memset_s(val, sizeof(val), 0, sizeof(val));
-                        ERR_CHK(rc);
-                err = sysevent_getnotification(sysevent_fd, sysevent_token, name, &namelen, val, &vallen, &getnotification_asyncid);
+          namelen = sizeof(name);
+          vallen  = sizeof(val);
+	  rc = memset_s(name, sizeof(name), 0, sizeof(name));
+          ERR_CHK(rc);
+	  rc = memset_s(val, sizeof(val), 0, sizeof(val));
+          ERR_CHK(rc);
+          err = sysevent_getnotification(sysevent_fd, sysevent_token, name, &namelen, val, &vallen, &getnotification_asyncid);
 
                 if (!err)
                 {

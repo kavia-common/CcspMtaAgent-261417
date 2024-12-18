@@ -1,12 +1,16 @@
 #ifdef MTA_TR104SUPPORT
 #include "TR104.h"
 #include <syscfg/syscfg.h>
+#include "sysevent/sysevent.h"
 #include "webconfig_framework.h"
 #include <msgpack.h>
 char mta_provision_status[2][20] = {"MTA_PROVISIONED", "MTA_NON_PROVISIONED"};
 #define TR104_SUBDOC_COUNT 1
 #define MTA_PROVISIONED "MTA_PROVISIONED"
 #define MTA_MAX_DETAIL_SIZE 512
+
+static int sysevent_fd;
+static token_t sysevent_token;
 
 int CosaDmlTR104DataSet(char* pString,int bootup);
 
@@ -488,6 +492,8 @@ pErr TR104_Process_Webconfig_Request(void *Data)
     }
     CcspTraceInfo(("mta_hal_setTR104parameterValues returned success with total_params=%d\n",total_params));
     execRetVal->ErrorCode = BLOB_EXEC_SUCCESS;
+    sysevent_set(sysevent_fd, sysevent_token, "tr104_applied", "true", 0);
+    
     if(isbootup==1)
     {
       CcspTraceDebug(("%s:no need to check for temporary file and copying it to original file\n",__FUNCTION__));
@@ -1312,6 +1318,9 @@ ANSC_STATUS init_TR104_web_config()
     getVersion versionGet = getTr104DataBlobVersion;
     setVersion versionSet = setTr104DataBlobVersion;
     register_sub_docs(blobData, TR104_SUBDOC_COUNT, versionGet, versionSet);
+    sysevent_fd = sysevent_open("127.0.0.1", SE_SERVER_WELL_KNOWN_PORT, SE_VERSION, "TR104_Apply", &sysevent_token);
+    if (sysevent_fd < 0)
+          CcspTraceInfo(("%s sysevent_open fail \n",__FUNCTION__));
     CcspTraceInfo(("%s TR104 Webconfig Subdoc Registration Complete\n",__FUNCTION__));
     return ANSC_STATUS_SUCCESS;
 }
