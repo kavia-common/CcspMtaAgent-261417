@@ -60,6 +60,9 @@
 int CosaDmlTR104DataSet(char *pString,int bootup);
 #endif
 
+#include "cap.h"
+static cap_user appcaps;
+
 PDSLH_CPE_CONTROLLER_OBJECT     pDslhCpeController      = NULL;
 PCOMPONENT_COMMON_DM            g_pComponent_Common_Dm  = NULL;
 char                            g_Subsystem[32]         = {0};
@@ -346,6 +349,32 @@ int write_pid_file(const char *file)
     return 0;
 }
 
+static bool drop_root()
+{
+    bool ret = false;
+    bool retval = false;
+    ret = isBlocklisted();
+    if(ret)
+    {
+        CcspTraceInfo(("NonRoot feature is disabled\n"));
+    }
+    else
+    {
+    CcspTraceInfo(("NonRoot feature is enabled, dropping root privileges for CcspMtaAgent process\n"));
+    appcaps.caps = NULL;
+    appcaps.user_name = NULL;
+
+    if(init_capability() != NULL) {
+        if(drop_root_caps(&appcaps) != -1) {
+            if(update_process_caps(&appcaps) != -1) {
+                read_capability(&appcaps);
+                retval = true;
+              }
+           }
+        }
+    }
+    return retval;
+}
 
 int main(int argc, char* argv[])
 {
@@ -414,6 +443,9 @@ int main(int argc, char* argv[])
          }
     }
 
+    if(!drop_root()) {
+         CcspTraceInfo(("drop_root method failed!\n"));
+    }
 
     if ( bRunAsDaemon )
         daemonize();
