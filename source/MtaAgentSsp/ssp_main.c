@@ -54,6 +54,7 @@
 #include "secure_wrapper.h"
 #define DEBUG_INI_NAME  "/etc/debug.ini"
 #ifdef MTA_TR104SUPPORT
+#define MTAAGENT_SYSEVENT 1
 #include "TR104.h"
 #define TR104_ENABLE "TR104enable"
 #include "webconfig_framework.h"
@@ -534,6 +535,9 @@ int main(int argc, char* argv[])
 #ifdef MTA_TR104SUPPORT
     int retry=0,retry1=0;
     CcspTraceInfo(("TR104 supports in this build\n"));
+  
+   
+  
     char value[8] = {'\0'};
     if (strcmp(eth_wan_enabled,"true") == 0)
     {
@@ -715,7 +719,8 @@ retry:
 
         g_bActive = FALSE;
     }
-
+  
+ 
     return 0;
 }
 

@@ -4,13 +4,14 @@
 #include "sysevent/sysevent.h"
 #include "webconfig_framework.h"
 #include <msgpack.h>
+
+
 char mta_provision_status[2][20] = {"MTA_PROVISIONED", "MTA_NON_PROVISIONED"};
+char MTA_status[5][20] = {"MTA_INIT", "MTA_START", "MTA_COMPLETE", "MTA_ERROR", "MTA_REJECTED"};
+
 #define TR104_SUBDOC_COUNT 1
 #define MTA_PROVISIONED "MTA_PROVISIONED"
 #define MTA_MAX_DETAIL_SIZE 512
-
-static int sysevent_fd;
-static token_t sysevent_token;
 
 int CosaDmlTR104DataSet(char* pString,int bootup);
 
@@ -205,6 +206,8 @@ pErr TR104_Process_Webconfig_Request(void *Data)
     CcspTraceDebug(("Entering %s\n",__FUNCTION__));
     pErr execRetVal=NULL;
     int total_params=0,i,j,index=0;
+    char tr104_applied_state[10] = {0};
+    int counter = 0;
     if (Data == NULL)
     {
         CcspTraceError(("%s: Input Data is NULL\n",__FUNCTION__));
@@ -212,6 +215,17 @@ pErr TR104_Process_Webconfig_Request(void *Data)
     }
     TR104_WebConfig_t* pTR104_WebConfig = (TR104_WebConfig_t*) Data;
     MTAMGMT_MTA_PROVISION_STATUS provisionStatus = 0;
+    MTAMGMT_MTA_STATUS operationalStatus = 0;
+  
+    int tr104_sysevent_fd;
+    token_t tr104_sysevent_token;
+
+    tr104_sysevent_fd = sysevent_open("127.0.0.1", SE_SERVER_WELL_KNOWN_PORT, SE_VERSION, "TR104_Apply", &tr104_sysevent_token);
+    if (tr104_sysevent_fd < 0){
+            CcspTraceError(("%s sysevent_open failed \n",__FUNCTION__));
+            return NULL;
+    }
+  
     execRetVal = (pErr ) malloc (sizeof(Err));
     memset(execRetVal,0,(sizeof(Err)));
     CcspTraceDebug(("%s:%d allocated memory for execRetVal at %p\n",__FUNCTION__,__LINE__,execRetVal));
@@ -448,7 +462,26 @@ pErr TR104_Process_Webconfig_Request(void *Data)
             }
         }
     }
-    for(j=0;j<10;j++)
+  
+    do 
+    {
+        if( RETURN_OK != mta_hal_getMtaOperationalStatus(&operationalStatus)) 
+	{
+	    CcspTraceInfo((" %s: mta_hal_getMtaOperationalStatus Fail \n ",__FUNCTION__));
+
+        }
+        // True when MTA operational status if complete or Rejected
+        else if( !strcmp(MTA_status[operationalStatus],"MTA_COMPLETE")  || !strcmp(MTA_status[operationalStatus],"MTA_REJECTED")) 
+	{
+	    CcspTraceInfo(("%s operationalStatus = %s \n",__FUNCTION__,MTA_status[operationalStatus ]));
+	    break;
+	}
+        sleep(5);
+        counter = counter + 5;
+    } while (counter < 600);
+    
+    // Changed the time from 150 seconds to 600 seconds 
+    for(j=0;j<20;j++)
     {
         CcspTraceInfo(("calling HAL set for %d time\n",j));
         if (0 != mta_hal_setTR104parameterValues(aParamDetail, &total_params))
@@ -458,9 +491,9 @@ pErr TR104_Process_Webconfig_Request(void *Data)
             //retry logic is not needed if configuration is pushed through webconfig server
             if(isbootup==1)
             {
-                if(j==9)
+                if(j==19)
                 {
-                    CcspTraceError(("hal api set for 10 times.So giving up as of now\n"));
+                    CcspTraceError(("hal api set for 20 times.So giving up as of now\n"));
                     TR104_free_TR181_resources(total_params,aParamDetail);
 		    /* CID 190026 Unchecked return value from library */
 		    int retrmv =  remove("/nvram/.vsb64_temp.txt");
@@ -470,7 +503,7 @@ pErr TR104_Process_Webconfig_Request(void *Data)
 		    }
                     return execRetVal;
                 }
-                sleep(15);
+                sleep(30);
             }
             else
             {
@@ -492,8 +525,18 @@ pErr TR104_Process_Webconfig_Request(void *Data)
     }
     CcspTraceInfo(("mta_hal_setTR104parameterValues returned success with total_params=%d\n",total_params));
     execRetVal->ErrorCode = BLOB_EXEC_SUCCESS;
-    sysevent_set(sysevent_fd, sysevent_token, "tr104_applied", "true", 0);
+
+    sysevent_set(tr104_sysevent_fd, tr104_sysevent_token, "tr104_applied", "true", 0);
+    sysevent_get(tr104_sysevent_fd, tr104_sysevent_token, "tr104_applied", tr104_applied_state, sizeof(tr104_applied_state));
     
+    CcspTraceInfo(("%s tr104_applied_state = %s \n",__FUNCTION__,tr104_applied_state));
+  
+    if (0 <= tr104_sysevent_fd) {
+        sysevent_close(tr104_sysevent_fd, tr104_sysevent_token);
+        tr104_sysevent_fd = -1;
+    }
+    tr104_sysevent_token = 0;
+
     if(isbootup==1)
     {
       CcspTraceDebug(("%s:no need to check for temporary file and copying it to original file\n",__FUNCTION__));
@@ -1318,9 +1361,7 @@ ANSC_STATUS init_TR104_web_config()
     getVersion versionGet = getTr104DataBlobVersion;
     setVersion versionSet = setTr104DataBlobVersion;
     register_sub_docs(blobData, TR104_SUBDOC_COUNT, versionGet, versionSet);
-    sysevent_fd = sysevent_open("127.0.0.1", SE_SERVER_WELL_KNOWN_PORT, SE_VERSION, "TR104_Apply", &sysevent_token);
-    if (sysevent_fd < 0)
-          CcspTraceInfo(("%s sysevent_open fail \n",__FUNCTION__));
+  
     CcspTraceInfo(("%s TR104 Webconfig Subdoc Registration Complete\n",__FUNCTION__));
     return ANSC_STATUS_SUCCESS;
 }

@@ -19,11 +19,74 @@
 
 #ifdef MTA_TR104SUPPORT
 #include "TR104.h"
+#include "cosa_x_cisco_com_mta_apis.h"
+#include "mta_hal.h"
+#include "syscfg/syscfg.h"
+#include "plugin_main_apis.h"
+#include "safec_lib_common.h"
+#include "cosa_x_cisco_com_mta_dml.h"
+#include "cosa_x_cisco_com_mta_internal.h"
+#include "ccsp_base_api.h"
+#include "messagebus_interface_helper.h"
 char MTA_provision_status[2][20] = {"MTA_PROVISIONED", "MTA_NON_PROVISIONED"};
 #define MTA_PROVISIONED "MTA_PROVISIONED"
 #define PARAM_BUF_SIZE 128+8192  //DMCLI object name + type + string parameter (8192 bytes from TR104 spec) 
 
 ANSC_STATUS init_TR104_web_config();
+
+int handle_mta_TR104_reset(const char* buffer);
+
+static bool emtaResetNow = false;
+
+int handle_mta_TR104_reset(const char* buffer){
+
+    char *token = NULL;
+    char *rest = NULL;
+    char *saveptr = NULL;
+    char matchstr[] = "ResetNow";
+
+    CcspTraceDebug(("%s: Entering \n", __FUNCTION__));
+
+    if (buffer == NULL) {
+         CcspTraceInfo(("%s: buffer is NULL \n", __FUNCTION__));
+         return(1);
+    }
+    
+    CcspTraceDebug(("%s: buffer: %s \n", __FUNCTION__, buffer));
+
+    rest = calloc(strlen(buffer)+ 1 , sizeof(char));
+    if (rest == NULL) {
+         CcspTraceInfo(("%s: Memory allocation failed for rest \n", __FUNCTION__));
+         return(1);
+    }
+ 
+   
+   // Copy the buffer to the allocated memory
+    strncpy(rest, buffer,strlen(buffer));
+    rest[strlen(buffer)] = '\0'; // terminate rest
+  
+    token = strtok_r(rest, ".", &saveptr);
+    while (token != NULL) 
+    {
+        CcspTraceDebug(("%s: token=%s saveptr=%s\n", __FUNCTION__, token, saveptr));
+        if (strcmp(token, matchstr) == 0) {
+            CcspTraceInfo(("%s: MTA TR104 ResetNow is set \n", __FUNCTION__));
+            emtaResetNow = true;
+            break;
+        } 
+
+        token = strtok_r(NULL, ".", &saveptr);
+    }
+
+    if (!emtaResetNow) {
+        CcspTraceInfo(("%s: ResetNow is not set \n", __FUNCTION__));
+    }
+	
+    free(rest);
+
+    CcspTraceDebug(("%s: Exiting \n",__FUNCTION__));
+    return 0;
+}
 
 /* This function is to return ParamValue for all the elements in this partial path Query */
 rbusError_t TR104Services_TableHandler(rbusHandle_t handle, rbusProperty_t inProperty, rbusGetHandlerOptions_t* opts)
@@ -182,6 +245,7 @@ rbusError_t TR104Services_GetHandler(rbusHandle_t handle, rbusProperty_t inPrope
 
     retParamSize = 1;
     CcspTraceInfo(("calling HAL get from %s with %s\n",__FUNCTION__,pParamNameList)); 
+    
     /* Get Data From HAL and return in as rbusProperty_t */
     if(mta_hal_getTR104parameterValues((char**)&pParamNameList, &retParamSize, &pParamValueList) == 0 )
     {
@@ -290,6 +354,7 @@ rbusError_t TR104Services_SetHandler(rbusHandle_t handle, rbusProperty_t inPrope
     rbusValueType_t type = rbusValue_GetType(value);
 
     char *aParamDetail = NULL;
+    handle_mta_TR104_reset (name);
     CcspTraceInfo(("calling HAL set\n"));
     /* Arrive at length and do malloc; for now 512; */
     aParamDetail = calloc (1, PARAM_BUF_SIZE);
@@ -341,6 +406,11 @@ rbusError_t TR104Services_SetHandler(rbusHandle_t handle, rbusProperty_t inPrope
         }
         free(aParamDetail);
         CcspTraceInfo(("ccspMtaAgentTR104Hal: Set Succsess\n"));
+        
+        if (emtaResetNow){
+         CcspTraceInfo(("%s Calling in emtaResetNow \n",__FUNCTION__)); 
+         CosaDmlMtaProvisioningStatusGet();
+        }
         return RBUS_ERROR_SUCCESS;
     }
     return RBUS_ERROR_OUT_OF_RESOURCES;

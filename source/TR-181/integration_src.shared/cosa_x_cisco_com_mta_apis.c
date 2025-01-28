@@ -74,6 +74,10 @@
 #include "cosa_x_cisco_com_mta_apis.h"
 #include "mta_hal.h"
 #include "syscfg/syscfg.h"
+#include "safec_lib_common.h"
+#include "sysevent/sysevent.h"
+#include "ctype.h"
+
 
 // #include "cosa_x_cisco_com_mta_internal.h"
 
@@ -83,6 +87,71 @@
 #define CLEAR_TRACK_FILE                "/nvram/ClearUnencryptedData_flags"
 #define NVRAM_BOOTSTRAP_CLEARED         (1 << 0)
 #define MAX_LINE_REG 256
+
+#ifdef MTA_TR104SUPPORT
+
+int CosaDmlTR104DataSet(char *pString,int bootup);
+
+#define MAX_BASE64_LEN 8192
+
+int mtaReapplytr104Conf(void)
+{
+	
+        int length;
+	char *buffer;
+	FILE *fptr;
+
+	fptr = fopen("/nvram/.vsb64.txt","rb");
+        CcspTraceDebug(("%s Entering \n",__FUNCTION__));
+        
+	if (fptr == NULL) {    
+		CcspTraceDebug(("file not present \n"));
+		return ANSC_STATUS_FAILURE;
+	}
+         
+	fseek(fptr, 0, SEEK_END);
+	length = ftell (fptr);
+        if (length < 0) {
+            CcspTraceDebug(("Error getting file length"));
+            fclose(fptr);
+            return ANSC_STATUS_FAILURE;  
+        } else {
+           CcspTraceDebug(("Current file position: %d\n", length));
+        }
+	fseek(fptr, 0, SEEK_SET);
+	buffer = (char*)malloc( length+1 );
+	if (buffer == NULL){
+            fclose(fptr);
+	    return ANSC_STATUS_FAILURE;
+        }
+        size_t bytesRead = fread(buffer, 1, length, fptr);
+        if ( bytesRead != (size_t) length ){
+            if ( bytesRead < (size_t) length){
+                CcspTraceDebug((" The complete file is not read \n"));
+            }
+            if (ferror(fptr)) {
+                CcspTraceDebug((" Error in reading the file  \n"));
+            }
+            fclose(fptr);
+            free(buffer);
+            return ANSC_STATUS_FAILURE;
+        }
+  
+        buffer[bytesRead] = '\0';
+	CcspTraceDebug(("buffer=%s\n", buffer));
+       
+        CcspTraceInfo(("%s:Calling CosaDmlTR104DataSet \n", __func__));
+        CosaDmlTR104DataSet(buffer, 1);
+       
+        CcspTraceDebug(("%s Exiting \n",__FUNCTION__));
+	free(buffer);
+	fclose(fptr);
+	return ANSC_STATUS_SUCCESS;
+  
+}
+
+#endif // MTA_TR104SUPPORT
+
 
 ANSC_STATUS
 CosaDmlMTAInit
@@ -1061,40 +1130,113 @@ CosaDmlMtaResetNow
 /*Coverity fix CID 56740 argument type mismatch */
 void * MtaProvisioningStatusGetFunc(void * arg)
 {
-	
-	
 	pthread_detach(pthread_self());
+        CcspTraceInfo(("%s Entering \n",__FUNCTION__));
 
 #if defined (_XB6_PRODUCT_REQ_) || defined (_CBR_PRODUCT_REQ_)
         /*Coverity Fix CID 62657 55626 */
         unsigned int ProvisioningStatus;
         int counter=0;
+        char value[16] = {'\0'};
+        bool tr104ApplySuccess = false;
+        bool tr104Enable = false;
+        MTAMGMT_MTA_PROVISION_STATUS provisionStatus = 0;
+        char MTA_provision_status[2][20] = {"MTA_PROVISIONED", "MTA_NON_PROVISIONED"};
+        int tr181_sysevent_fd;
+        token_t tr181_sysevent_token;
+
+        tr181_sysevent_fd = sysevent_open("127.0.0.1", SE_SERVER_WELL_KNOWN_PORT, SE_VERSION, "TR104_Apply", &tr181_sysevent_token);
+        if (tr181_sysevent_fd < 0){
+            CcspTraceError(("%s sysevent_open fail \n",__FUNCTION__));
+            return NULL;
+        }
+
+        //Retreive the operating status only when the MTA provisioning status 
+        //to non provisioning.
+
+        do 
+        {
+               if( RETURN_OK != mta_hal_getMtaProvisioningStatus(&provisionStatus) ) 
+	        {
+	            CcspTraceInfo((" %s: Mta_halgetProvisioningstatus Fail \n ",__FUNCTION__));
+
+	        }
+                // True when MTA_NON_PROVISIONED and provisioning status value is returned.
+                else if( strcmp(MTA_provision_status[provisionStatus],"MTA_PROVISIONED") ) 
+	        {
+	            CcspTraceInfo(("%s provisionStatus = %s \n",__FUNCTION__,MTA_provision_status[provisionStatus]));
+	            break;
+	        }
+                sleep(5);
+                counter = counter + 5;
+	} while (counter < 240);
+    
+        if((syscfg_get(NULL,"TR104enable", value, sizeof(value)) == 0) && (strcmp(value, "true") == 0))
+	{
+	      tr104Enable = true;
+	}
+        CcspTraceDebug((" %s: tr104Enable: %s \n",__FUNCTION__, value ));
+        memset_s(value,sizeof(value),0,sizeof(value));
+
+        if (sysevent_get(tr181_sysevent_fd, tr181_sysevent_token, "tr104_applied", value, sizeof(value)) == 0)
+        {
+             tr104ApplySuccess = (strcmp(value, "true") == 0);
+             CcspTraceDebug((" %s: tr104_applied: %s tr104ApplySuccess=%d \n",__FUNCTION__, value ,tr104ApplySuccess ));
+        }
+        else
+        {
+             CcspTraceDebug(("%s:%d tr104 not applied :value =%s \n",__FUNCTION__,__LINE__,value));
+             tr104ApplySuccess = false;
+        }
+        CcspTraceInfo((" %s: tr104Enable: %s tr104ApplySuccess: %s \n",__FUNCTION__, tr104Enable ?"true":"false" ,tr104ApplySuccess ?"true":"false" ));
+        
+        
+        if (0 <= tr181_sysevent_fd) {
+            sysevent_close(tr181_sysevent_fd, tr181_sysevent_token);
+            tr181_sysevent_fd = -1;
+        }
+        tr181_sysevent_token = 0;
+  
 	while(1)
 	{
-		if(	RETURN_OK != mta_hal_getMtaOperationalStatus(&ProvisioningStatus) )
+		if(RETURN_OK != mta_hal_getMtaOperationalStatus(&ProvisioningStatus) )
 		{
-			AnscTraceWarning(("mta_hal_getMtaOperationalStatus Fail \n"));
+			CcspTraceDebug((" %s: mta_hal_getMtaOperationalStatus Fail \n",__FUNCTION__));
 			return NULL;
 		}
 
 		switch(ProvisioningStatus)
 		{
 			case COSA_MTA_INIT:
-				AnscTraceWarning(("MTA provisioning init after reset  \n"));
+				CcspTraceDebug(("MTA init after reset  \n"));
 				break;
 
 			case COSA_MTA_START:
-				AnscTraceWarning(("MTA provisioning is in progress after reset \n"));
+				CcspTraceDebug(("MTA provisiong started after reset \n"));
 				break;
 
+
+			case COSA_MTA_ERROR:
+				CcspTraceDebug(("MTA provisioning failed after reset"));
+				break;
+
+			//Apply TR104 config if any of both the lines are Enabled / both the lines disabled
+ 
 			case COSA_MTA_COMPLETE:
-				AnscTraceWarning(("MTA is operational after reset \n"));
+			case COSA_MTA_REJECTED:
+				CcspTraceInfo((" %s:MTA is REjected/completed after reset \n",__FUNCTION__));
+                        //ReApply TR104 config after reset only if MTA is TR104 capable and WC already applied before
+                    
+				if( tr104Enable && tr104ApplySuccess) 
+                		{
+#ifdef MTA_TR104SUPPORT                                       
+                                	mtaReapplytr104Conf();
+#endif // MTA_TR104SUPPORT
+                    			CcspTraceInfo(("%s: TR104 is Enabled,Applying TR104 config. \n",__FUNCTION__));
+               			}		  
 				pthread_exit(NULL);
 				return arg;
 
-			case COSA_MTA_ERROR:
-				AnscTraceWarning(("MTA provisioning failed after reset"));
-				break;
 
 			default :
 					break;
@@ -1110,8 +1252,11 @@ void * MtaProvisioningStatusGetFunc(void * arg)
 			return arg;
 		}
         }
+        
         pthread_exit(NULL);
+  
 #endif /* _CBR_PRODUCT_REQ_ || _XB6_PRODUCT_REQ_*/
+        CcspTraceInfo(("%s Exiting \n",__FUNCTION__));
         return arg;    
 }
 
@@ -1119,14 +1264,14 @@ void * MtaProvisioningStatusGetFunc(void * arg)
 
 void CosaDmlMtaProvisioningStatusGet()
 {
-	int res;
-	pthread_t MtaProvisioningStatusGetThread;
-
-	res = pthread_create(&MtaProvisioningStatusGetThread, NULL, MtaProvisioningStatusGetFunc, "MtaProvisioningStatusGetFunc");
+        int res = 0;
+        pthread_t MtaProvisioningStatusGetThread;
+        
+        res = pthread_create(&MtaProvisioningStatusGetThread, NULL, MtaProvisioningStatusGetFunc, "MtaProvisioningStatusGetFunc");
 	if(res != 0)
 	{
-		CcspTraceError(("Create MtaProvisioningStatusGetThread error %d\n", res));
-		return;
+	    CcspTraceError(("Create MtaProvisioningStatusGetThread error %d\n", res));
+	    return;
 	}
 
 }
