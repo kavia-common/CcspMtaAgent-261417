@@ -351,15 +351,7 @@ int write_pid_file(const char *file)
 
 static bool drop_root()
 {
-    bool ret = false;
     bool retval = false;
-    ret = isBlocklisted();
-    if(ret)
-    {
-        CcspTraceInfo(("NonRoot feature is disabled\n"));
-    }
-    else
-    {
     CcspTraceInfo(("NonRoot feature is enabled, dropping root privileges for CcspMtaAgent process\n"));
     appcaps.caps = NULL;
     appcaps.user_name = NULL;
@@ -369,8 +361,7 @@ static bool drop_root()
             if(update_process_caps(&appcaps) != -1) {
                 read_capability(&appcaps);
                 retval = true;
-              }
-           }
+            }
         }
     }
     return retval;
