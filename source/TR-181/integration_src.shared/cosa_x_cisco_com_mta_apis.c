@@ -78,7 +78,10 @@
 // #include "cosa_x_cisco_com_mta_internal.h"
 
 #define PARTNERS_INFO_FILE              "/nvram/partners_defaults.json"
-#define BOOTSTRAP_INFO_FILE             "/nvram/bootstrap.json"
+#define BOOTSTRAP_INFO_FILE             "/opt/secure/bootstrap.json"
+#define BOOTSTRAP_INFO_FILE_BACKUP      "/nvram/bootstrap.json"
+#define CLEAR_TRACK_FILE                "/nvram/ClearUnencryptedData_flags"
+#define NVRAM_BOOTSTRAP_CLEARED         (1 << 0)
 #define MAX_LINE_REG 256
 
 ANSC_STATUS
@@ -1243,7 +1246,7 @@ void FillPartnerIDJournal
                 }
 }
 
-//Get the UpdateSource info from /nvram/bootstrap.json. This is needed to know for override precedence rules in set handlers
+//Get the UpdateSource info from /opt/secure/bootstrap.json. This is needed to know for override precedence rules in set handlers
 ANSC_STATUS
 CosaMTAInitializeEthWanProvJournal
     (
@@ -1558,6 +1561,19 @@ ANSC_STATUS UpdateJsonParam
                                          {
                                             CcspTraceWarning(( "Updated json content is %s\n", cJsonOut));
                                             configUpdateStatus = writeToJson(cJsonOut, BOOTSTRAP_INFO_FILE);
+                                            //Check CLEAR_TRACK_FILE and update in nvram, if needed.
+                                            unsigned int flags = 0;
+                                            FILE *fp = fopen(CLEAR_TRACK_FILE, "r");
+                                            if (fp)
+                                            {
+                                                fscanf(fp, "%u", &flags);
+                                                fclose(fp);
+                                            }
+                                            if ((flags & NVRAM_BOOTSTRAP_CLEARED) == 0)
+                                            {
+                                                CcspTraceWarning(("%s: Updating %s\n", __FUNCTION__, BOOTSTRAP_INFO_FILE_BACKUP));
+                                                writeToJson(cJsonOut, BOOTSTRAP_INFO_FILE_BACKUP);
+                                            }
                                             free(cJsonOut);
                                          }
                                          if ( !configUpdateStatus)
